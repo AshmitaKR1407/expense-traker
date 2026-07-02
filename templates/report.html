@@ -1,0 +1,152 @@
+{% extends "layout.html" %}
+{% block title %}Spending Summary Report - Smart Expense Tracker{% endblock %}
+
+{% block content %}
+<div class="fade-in-up">
+    <!-- Header Section -->
+    <div class="row align-items-center mb-4">
+        <div class="col-md-7">
+            <h1 class="h2 mb-1 text-white">Financial Summary Report</h1>
+            <p class="text-muted mb-0">Generated on {{ generated_date }} for {{ session.get('username') }}</p>
+        </div>
+        <div class="col-md-5 text-md-end mt-3 mt-md-0 no-print">
+            <!-- CSV Download Link -->
+            <a href="{{ url_for('export_csv') }}" class="btn btn-custom-outline me-2">
+                <i class="fa-solid fa-file-csv me-1"></i> Export to CSV
+            </a>
+            <!-- Print Window trigger -->
+            <button onclick="window.print()" class="btn btn-custom">
+                <i class="fa-solid fa-print me-1"></i> Print Report
+            </button>
+        </div>
+    </div>
+
+    <div class="row g-4">
+        <!-- Left Column: Report Metrics -->
+        <div class="col-lg-4">
+            <div class="glass-card p-4 mb-4">
+                <h4 class="h5 mb-3 text-white border-bottom border-secondary pb-2">Overview</h4>
+                <div class="mb-3">
+                    <span class="text-muted small uppercase">Total Spending</span>
+                    <h3 class="fw-bold text-indigo" style="color: #c7d2fe;">${{ "{:,.2f}".format(total_spent) }}</h3>
+                </div>
+                <div class="mb-3">
+                    <span class="text-muted small">Configured Budget</span>
+                    <h4 class="fw-semibold text-warning">${{ "{:,.2f}".format(budget_limit or 0) }}</h4>
+                </div>
+                <div class="mb-3">
+                    <span class="text-muted small">Remaining Balance</span>
+                    {% set remaining = (budget_limit or 0) - total_spent %}
+                    <h4 class="fw-semibold {% if remaining >= 0 %}text-success{% else %}text-danger{% endif %}">
+                        ${{ "{:,.2f}".format(remaining|abs) }} {% if remaining < 0 %}(Over){% else %}(Left){% endif %}
+                    </h4>
+                </div>
+                <div class="mb-0">
+                    <span class="text-muted small">Budget Utilized</span>
+                    {% set percent = (total_spent / budget_limit * 100) if budget_limit and budget_limit > 0 else 0 %}
+                    <div class="progress mt-1 mb-1">
+                        <div class="progress-bar {% if percent >= 100 %}bg-danger{% elif percent >= 85 %}bg-warning{% else %}bg-success{% endif %}" 
+                             style="width: {{ [percent, 100]|min }}%">
+                        </div>
+                    </div>
+                    <span class="small text-muted">{{ percent|int }}% of monthly budget exhausted</span>
+                </div>
+            </div>
+
+            <!-- Mathematical Prediction Analysis Card -->
+            <div class="glass-card p-4">
+                <h4 class="h5 mb-3 text-white border-bottom border-secondary pb-2">Prediction Engine</h4>
+                <div class="mb-3">
+                    <span class="text-muted small">Predicted Monthly Spending</span>
+                    <h3 class="fw-bold text-info" style="color: #93c5fd;">${{ "{:,.2f}".format(predicted_spending) }}</h3>
+                </div>
+                <p class="small text-secondary mb-2">
+                    <strong>Calculation Model:</strong>
+                </p>
+                <div class="p-2 rounded bg-black bg-opacity-25 border border-secondary border-opacity-25 font-monospace mb-3 text-center small text-indigo" style="color: #a5b4fc;">
+                    Projected = (Total / Days Passed) &times; 30
+                </div>
+                <div class="small text-secondary">
+                    <i class="fa-solid fa-circle-info text-info me-1"></i> Based on <strong>{{ days_passed }}</strong> calendar days elapsed. If your current spending rate continues, your final monthly total is projected to be <strong>${{ "{:,.2f}".format(predicted_spending) }}</strong>.
+                </div>
+            </div>
+        </div>
+
+        <!-- Right Column: Category Breakdown & Summary table -->
+        <div class="col-lg-8">
+            <!-- Category Distribution Table -->
+            <div class="glass-card p-4 mb-4">
+                <h4 class="h5 mb-3 text-white border-bottom border-secondary pb-2">Category-Wise Distribution</h4>
+                <div class="table-responsive">
+                    <table class="table custom-table">
+                        <thead>
+                            <tr>
+                                <th>Category</th>
+                                <th style="text-align: right;">Amount Spent</th>
+                                <th style="text-align: right;">% of Total</th>
+                                <th style="text-align: center;">Activity Density</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for item in category_data %}
+                                {% set cat_percent = (item.total / total_spent * 100) if total_spent > 0 else 0 %}
+                                <tr>
+                                    <td class="fw-semibold">
+                                        <span class="badge-category badge-{{ item.category }}">{{ item.category }}</span>
+                                    </td>
+                                    <td class="text-end text-white">${{ "{:,.2f}".format(item.total) }}</td>
+                                    <td class="text-end text-secondary">{{ "{:,.1f}".format(cat_percent) }}%</td>
+                                    <td class="align-middle">
+                                        <div class="progress" style="height: 6px;">
+                                            <div class="progress-bar" style="width: {{ cat_percent }}%; background-color: #6366f1;"></div>
+                                        </div>
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Narrative / Recommendation Summary -->
+            <div class="glass-card p-4">
+                <h4 class="h5 mb-3 text-white border-bottom border-secondary pb-2">Spend Narrative & Insights</h4>
+                <div class="text-secondary small leading-relaxed">
+                    {% if total_spent == 0 %}
+                        <p class="mb-0">No expenses have been recorded yet for this month. Once you log your daily expenses, a narrative analysis outlining your spending patterns and budget status will be compiled here.</p>
+                    {% else %}
+                        <p class="mb-2">
+                            To date, you have logged <strong>${{ "{:,.2f}".format(total_spent) }}</strong> across <strong>{{ category_data|length }}</strong> different expense categories. 
+                            The largest share of your budget was spent on 
+                            <strong>
+                                {% set ns = namespace(max_cat='', max_val=0) %}
+                                {% for item in category_data %}
+                                    {% if item.total > ns.max_val %}
+                                        {% set ns.max_cat = item.category %}
+                                        {% set ns.max_val = item.total %}
+                                    {% endif %}
+                                {% endfor %}
+                                {{ ns.max_cat }} (${{ "{:,.2f}".format(ns.max_val) }})
+                            </strong>, which accounts for <strong>{{ "{:,.1f}".format(ns.max_val / total_spent * 100) }}%</strong> of your total expenditures.
+                        </p>
+                        
+                        <p class="mb-0">
+                            {% if budget_limit %}
+                                {% if total_spent > budget_limit %}
+                                    <span class="text-danger fw-bold"><i class="fa-solid fa-triangle-exclamation"></i> Alert:</span> Your current spending has exceeded your monthly budget of <strong>${{ "{:,.2f}".format(budget_limit) }}</strong>. It is highly recommended to cut back on discretionary categories (like Shopping or Others) to minimize further deficit.
+                                {% elif predicted_spending > budget_limit %}
+                                    <span class="text-warning fw-bold"><i class="fa-solid fa-triangle-exclamation"></i> Warning:</span> Although you are currently under budget, your linear projection of <strong>${{ "{:,.2f}".format(predicted_spending) }}</strong> suggests that you will likely exceed your limit of <strong>${{ "{:,.2f}".format(budget_limit) }}</strong> by the end of the month if your spending pace continues.
+                                {% else %}
+                                    <span class="text-success fw-bold"><i class="fa-solid fa-circle-check"></i> On Track:</span> Excellent! Your current spending and predicted end-of-month spending of <strong>${{ "{:,.2f}".format(predicted_spending) }}</strong> are both within your set budget limit of <strong>${{ "{:,.2f}".format(budget_limit) }}</strong>. Keep up the disciplined budgeting!
+                                {% endif %}
+                            {% else %}
+                                <i class="fa-solid fa-lightbulb text-info me-1"></i> Consider establishing a monthly budget limit using the <strong>Set Budget</strong> option on the dashboard. This allows the system to compare your actual spending habits and send warning alerts.
+                            {% endif %}
+                        </p>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

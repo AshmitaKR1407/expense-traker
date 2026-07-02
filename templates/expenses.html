@@ -1,0 +1,107 @@
+{% extends "layout.html" %}
+{% block title %}Expenses Ledger - Smart Expense Tracker{% endblock %}
+
+{% block content %}
+<div class="fade-in-up">
+    <!-- Header Section -->
+    <div class="row align-items-center mb-4">
+        <div class="col-md-6">
+            <h1 class="h2 mb-1 text-white">Expense Ledger</h1>
+            <p class="text-muted mb-0">Browse, filter, and audit your complete financial history.</p>
+        </div>
+        <div class="col-md-6 text-md-end mt-3 mt-md-0">
+            <!-- Timeframe Filter Buttons -->
+            <div class="btn-group shadow-sm" role="group" aria-label="Timeframe filter">
+                <a href="{{ url_for('expenses', timeframe='all') }}" class="btn btn-sm {% if timeframe == 'all' or not timeframe %}btn-custom{% else %}btn-custom-outline{% endif %}">
+                    All History
+                </a>
+                <a href="{{ url_for('expenses', timeframe='daily') }}" class="btn btn-sm {% if timeframe == 'daily' %}btn-custom{% else %}btn-custom-outline{% endif %}">
+                    Today
+                </a>
+                <a href="{{ url_for('expenses', timeframe='weekly') }}" class="btn btn-sm {% if timeframe == 'weekly' %}btn-custom{% else %}btn-custom-outline{% endif %}">
+                    This Week
+                </a>
+                <a href="{{ url_for('expenses', timeframe='monthly') }}" class="btn btn-sm {% if timeframe == 'monthly' %}btn-custom{% else %}btn-custom-outline{% endif %}">
+                    This Month
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Filters and Table Card -->
+    <div class="glass-card p-4">
+        <!-- Live Filter Bar -->
+        <div class="row g-3 mb-4">
+            <!-- Instant Search -->
+            <div class="col-md-8">
+                <div class="input-group">
+                    <span class="input-group-text bg-transparent border-end-0" style="border-color: var(--border-color); color: var(--text-muted);">
+                        <i class="fa-solid fa-magnifying-glass"></i>
+                    </span>
+                    <input type="text" class="form-control border-start-0" id="expenseSearch" placeholder="Search by description, date, or amount...">
+                </div>
+            </div>
+            
+            <!-- Category Filter Dropdown -->
+            <div class="col-md-4">
+                <select class="form-select" id="expenseCategoryFilter">
+                    <option value="">All Categories</option>
+                    <option value="Food">Food</option>
+                    <option value="Travel">Travel</option>
+                    <option value="Shopping">Shopping</option>
+                    <option value="Bills">Bills</option>
+                    <option value="Others">Others</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- Table Listing -->
+        <div class="table-responsive">
+            {% if expenses %}
+                <table class="table custom-table">
+                    <thead>
+                        <tr>
+                            <th scope="col" style="width: 15%;">Date</th>
+                            <th scope="col" style="width: 15%;">Category</th>
+                            <th scope="col" style="width: 45%;">Description</th>
+                            <th scope="col" style="text-align: right; width: 15%;">Amount</th>
+                            <th scope="col" class="no-print" style="text-align: center; width: 10%;">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="expenseTableBody">
+                        {% for expense in expenses %}
+                            <tr>
+                                <td class="expense-date fw-medium">{{ expense.date }}</td>
+                                <td>
+                                    <span class="badge-category badge-{{ expense.category }}">
+                                        {{ expense.category }}
+                                    </span>
+                                </td>
+                                <td class="expense-desc text-wrap">{{ expense.description or '-' }}</td>
+                                <td class="expense-amount fw-bold text-end text-white">
+                                    ${{ "{:,.2f}".format(expense.amount) }}
+                                </td>
+                                <td class="text-center no-print">
+                                    <button class="btn btn-link text-danger p-1" 
+                                            onclick="confirmDelete('{{ expense.id }}', '{{ expense.amount }}', '{{ expense.category }}')"
+                                            title="Delete Expense">
+                                        <i class="fa-regular fa-trash-can"></i>
+                                    </button>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            {% else %}
+                <div class="text-center py-5">
+                    <div class="mb-3 text-muted">
+                        <i class="fa-regular fa-folder-open fs-1"></i>
+                    </div>
+                    <h5 class="text-secondary mb-1">No Expenses Found</h5>
+                    <p class="text-muted small mb-0">No expenses logged matching the selected timeframe.</p>
+                </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
