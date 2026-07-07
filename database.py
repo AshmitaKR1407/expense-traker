@@ -1,184 +1,153 @@
-import sqlite3
 import mysql.connector
 from mysql.connector import errorcode
-import os
 import sys
+import time
 from config import Config
 
-USE_SQLITE = False
 DB_CONNECTION_STATUS = "Not Connected"
 
+def get_db_connection(max_retries=3, delay=2, database=None):
+    """Returns a connection object to AWS RDS MySQL. Automatically retries/reconnects on failure.
+    
+    Prevents non-RDS connections and raises proper error if DB is unavailable.
+    """
+    if database is None:
+        database = Config.DB_NAME
+
+    # Validate that we are connecting only to the RDS instance
+    if Config.DB_HOST != 'database-2.ckj62is6ut8q.us-east-1.rds.amazonaws.com':
+        raise ValueError("Must connect only to AWS RDS MySQL.")
+
+    last_err = None
+    for attempt in range(max_retries):
+        try:
+            # If database is empty string, connect to MySQL server without database
+            conn_args = {
+                'host': Config.DB_HOST,
+                'user': Config.DB_USER,
+                'password': Config.DB_PASSWORD,
+                'port': Config.DB_PORT,
+                'connect_timeout': 5
+            }
+            if database:
+                conn_args['database'] = database
+                
+            conn = mysql.connector.connect(**conn_args)
+            # Test connection liveness
+            if conn.is_connected():
+                return conn
+        except mysql.connector.Error as err:
+            last_err = err
+            print(f"Database connection attempt {attempt + 1} failed: {err}. Retrying in {delay}s...", file=sys.stderr)
+            time.sleep(delay)
+    
+    # If all retries failed, raise a proper error
+    raise RuntimeError(f"Database connection failed after {max_retries} attempts. Last error: {last_err}")
+
 def check_mysql_connection():
-    """Attempts to connect to MySQL. Returns (connection, error_message)"""
+    """Attempts to connect to MySQL server. Returns (connection, error_message)"""
     try:
-        # Try to connect to MySQL server without database first
-        conn = mysql.connector.connect(
-            host=Config.DB_HOST,
-            user=Config.DB_USER,
-            password=Config.DB_PASSWORD,
-            port=Config.DB_PORT,
-            connect_timeout=3
-        )
+        conn = get_db_connection(max_retries=1, database="")
         return conn, None
     except Exception as e:
         return None, str(e)
 
+def sync_table_schemas(cursor):
+    """Ensures existing tables have all required columns by altering them if needed."""
+    try:
+        # Check budgets table columns
+        cursor.execute("SHOW COLUMNS FROM budgets")
+        budgets_cols = {row[0].lower() for row in cursor.fetchall()}
+        if 'month_year' not in budgets_cols:
+            print("Warning: 'month_year' column missing in 'budgets' table. Altering table...", file=sys.stderr)
+            cursor.execute("ALTER TABLE budgets ADD COLUMN month_year VARCHAR(7) NOT NULL DEFAULT '2026-07'")
+
+        # Check expenses table columns
+        cursor.execute("SHOW COLUMNS FROM expenses")
+        expenses_cols = {row[0].lower() for row in cursor.fetchall()}
+        if 'date' not in expenses_cols:
+            print("Warning: 'date' column missing in 'expenses' table. Altering table...", file=sys.stderr)
+            cursor.execute("ALTER TABLE expenses ADD COLUMN date DATE NOT NULL DEFAULT '2026-07-01'")
+            
+    except Exception as e:
+        print(f"Error during schema synchronization: {e}", file=sys.stderr)
+
 def init_db():
-    global USE_SQLITE, DB_CONNECTION_STATUS
+    global DB_CONNECTION_STATUS
     print("Initializing Database...")
     
-    # Try MySQL
-    mysql_conn, err = check_mysql_connection()
-    if mysql_conn:
-        try:
-            cursor = mysql_conn.cursor()
-            # Create Database
-            cursor.execute(f"CREATE DATABASE IF NOT EXISTS {Config.DB_NAME}")
-            mysql_conn.commit()
-            cursor.close()
-            mysql_conn.close()
-            
-            # Reconnect with database specified
-            conn = mysql.connector.connect(
-                host=Config.DB_HOST,
-                user=Config.DB_USER,
-                password=Config.DB_PASSWORD,
-                database=Config.DB_NAME,
-                port=Config.DB_PORT
-            )
-            cursor = conn.cursor()
-            
-            # Create Users table
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS users (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    username VARCHAR(50) NOT NULL UNIQUE,
-                    email VARCHAR(100) NOT NULL UNIQUE,
-                    password_hash VARCHAR(255) NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-            """)
-            
-            # Create Budgets table
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS budgets (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    user_id INT NOT NULL,
-                    amount DECIMAL(10, 2) NOT NULL,
-                    month_year VARCHAR(7) NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-                    UNIQUE KEY unique_user_month (user_id, month_year)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-            """)
-            
-            # Create Expenses table
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS expenses (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    user_id INT NOT NULL,
-                    amount DECIMAL(10, 2) NOT NULL,
-                    category VARCHAR(50) NOT NULL,
-                    date DATE NOT NULL,
-                    description TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-            """)
-            conn.commit()
-            cursor.close()
-            conn.close()
-            
-            USE_SQLITE = False
-            DB_CONNECTION_STATUS = f"Connected to MySQL ({Config.DB_USER}@{Config.DB_HOST}:{Config.DB_PORT})"
-            print("Successfully initialized MySQL database.")
-            return
-        except Exception as e:
-            print(f"Failed to setup tables in MySQL: {e}. Falling back to SQLite.", file=sys.stderr)
-            USE_SQLITE = True
-    else:
-        print(f"Could not connect to MySQL: {err}. Falling back to SQLite.", file=sys.stderr)
-        USE_SQLITE = True
-
-    # Fallback to SQLite
-    if USE_SQLITE:
-        DB_CONNECTION_STATUS = "Using Fallback SQLite Database"
-        print(f"Initializing SQLite database at {Config.SQLITE_DB_PATH}...")
-        try:
-            conn = sqlite3.connect(Config.SQLITE_DB_PATH)
-            # Enable Foreign Keys in SQLite
-            conn.execute("PRAGMA foreign_keys = ON;")
-            cursor = conn.cursor()
-            
-            # Create Users table
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS users (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    username TEXT NOT NULL UNIQUE,
-                    email TEXT NOT NULL UNIQUE,
-                    password_hash TEXT NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                );
-            """)
-            
-            # Create Budgets table
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS budgets (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    user_id INTEGER NOT NULL,
-                    amount REAL NOT NULL,
-                    month_year TEXT NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-                    UNIQUE (user_id, month_year)
-                );
-            """)
-            
-            # Create Expenses table
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS expenses (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    user_id INTEGER NOT NULL,
-                    amount REAL NOT NULL,
-                    category TEXT NOT NULL,
-                    date TEXT NOT NULL,
-                    description TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-                );
-            """)
-            conn.commit()
-            conn.close()
-            print("Successfully initialized SQLite database.")
-        except Exception as e:
-            print(f"Failed to initialize SQLite database: {e}", file=sys.stderr)
-            raise e
-
-def get_db_connection():
-    """Returns a connection object depending on the active database mode."""
-    if USE_SQLITE:
-        conn = sqlite3.connect(Config.SQLITE_DB_PATH)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON;")
-        return conn
-    else:
-        return mysql.connector.connect(
-            host=Config.DB_HOST,
-            user=Config.DB_USER,
-            password=Config.DB_PASSWORD,
-            database=Config.DB_NAME,
-            port=Config.DB_PORT
-        )
+    # Check/Create the DB on the AWS RDS MySQL server first without choosing database
+    try:
+        # Connect to server without database first
+        conn = get_db_connection(max_retries=3, delay=1, database="")
+        cursor = conn.cursor()
+        cursor.execute(f"CREATE DATABASE IF NOT EXISTS {Config.DB_NAME}")
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        # Now connect to database and initialize schemas
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        
+        # Create Users table
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(50) NOT NULL UNIQUE,
+                email VARCHAR(100) NOT NULL UNIQUE,
+                password_hash VARCHAR(255) NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        """)
+        
+        # Create Budgets table
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS budgets (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                user_id INT NOT NULL,
+                amount DECIMAL(10, 2) NOT NULL,
+                month_year VARCHAR(7) NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                UNIQUE KEY unique_user_month (user_id, month_year)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        """)
+        
+        # Create Expenses table
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS expenses (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                user_id INT NOT NULL,
+                amount DECIMAL(10, 2) NOT NULL,
+                category VARCHAR(50) NOT NULL,
+                date DATE NOT NULL,
+                description TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        """)
+        
+        # Sync table schemas to handle pre-existing tables with old column structure
+        sync_table_schemas(cursor)
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        DB_CONNECTION_STATUS = f"Connected to AWS RDS MySQL ({Config.DB_USER}@{Config.DB_HOST}:{Config.DB_PORT})"
+        print("Successfully initialized AWS RDS MySQL database.")
+    except Exception as e:
+        DB_CONNECTION_STATUS = f"Connection Failed: {e}"
+        print(f"Failed to initialize AWS RDS MySQL: {e}", file=sys.stderr)
+        raise e
 
 def execute_query(query, params=(), commit=False, fetchall=False, fetchone=False):
-    """Executes a query and handles DB connections. Supports %s to ? conversion for SQLite."""
+    """Executes a query and handles DB connections. Includes automatic reconnect check."""
+    # get_db_connection has built-in retry and verification
     conn = get_db_connection()
     cursor = conn.cursor()
     
-    # Translate query parameters placeholder for SQLite if needed
-    if USE_SQLITE:
-        query = query.replace('%s', '?')
-        
     result = None
     try:
         cursor.execute(query, params)
@@ -190,13 +159,10 @@ def execute_query(query, params=(), commit=False, fetchall=False, fetchone=False
             row = cursor.fetchone()
             if row:
                 # Standardize Row access as a dictionary
-                result = dict(zip([col[0] for col in cursor.description], row)) if not USE_SQLITE else dict(row)
+                result = dict(zip([col[0] for col in cursor.description], row))
         elif fetchall:
             rows = cursor.fetchall()
-            if USE_SQLITE:
-                result = [dict(row) for row in rows]
-            else:
-                result = [dict(zip([col[0] for col in cursor.description], row)) for row in rows]
+            result = [dict(zip([col[0] for col in cursor.description], row)) for row in rows]
     except Exception as e:
         if commit:
             conn.rollback()
@@ -209,7 +175,7 @@ def execute_query(query, params=(), commit=False, fetchall=False, fetchone=False
     return result
 
 def is_using_sqlite():
-    return USE_SQLITE
+    return False
 
 def get_db_status():
     return DB_CONNECTION_STATUS
