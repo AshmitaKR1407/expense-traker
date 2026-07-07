@@ -2,6 +2,7 @@ import mysql.connector
 from mysql.connector import errorcode
 import sys
 import time
+import datetime
 from config import Config
 
 DB_CONNECTION_STATUS = "Not Connected"
@@ -158,11 +159,22 @@ def execute_query(query, params=(), commit=False, fetchall=False, fetchone=False
         if fetchone:
             row = cursor.fetchone()
             if row:
-                # Standardize Row access as a dictionary
-                result = dict(zip([col[0] for col in cursor.description], row))
+                # Standardize Row access as a dictionary and convert dates to string
+                row_dict = dict(zip([col[0] for col in cursor.description], row))
+                for k, v in row_dict.items():
+                    if isinstance(v, (datetime.date, datetime.datetime)):
+                        row_dict[k] = v.strftime('%Y-%m-%d')
+                result = row_dict
         elif fetchall:
             rows = cursor.fetchall()
-            result = [dict(zip([col[0] for col in cursor.description], row)) for row in rows]
+            result = []
+            cols = [col[0] for col in cursor.description]
+            for row in rows:
+                row_dict = dict(zip(cols, row))
+                for k, v in row_dict.items():
+                    if isinstance(v, (datetime.date, datetime.datetime)):
+                        row_dict[k] = v.strftime('%Y-%m-%d')
+                result.append(row_dict)
     except Exception as e:
         if commit:
             conn.rollback()
