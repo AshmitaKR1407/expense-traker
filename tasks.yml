@@ -1,0 +1,36 @@
+
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: cleanup
+spec:
+  workspaces:
+    - name: source
+  steps:
+    - name: remove-files
+      image: alpine:latest
+      script: |
+        #!/bin/sh
+        echo "Cleanup task started"
+        rm -rf $(workspaces.source.path)/*
+        echo "Cleanup completed"
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: test
+spec:
+  workspaces:
+    - name: source
+  steps:
+    - name: run-tests
+      image: python:3.11
+      workingDir: $(workspaces.source.path)
+      script: |
+        #!/bin/sh
+        pip install nose
+        if [ -d tests ]; then
+          nosetests
+        else
+          echo "No tests directory found"
+        fi
